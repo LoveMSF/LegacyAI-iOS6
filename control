@@ -1,0 +1,9 @@
+Package: com.local.aichat
+Name: AI Chat
+Version: 1.0
+Architecture: iphoneos-arm
+Description: Simple AI chat client for iOS 6
+Maintainer: me
+Author: me
+Section: Applications
+Depends: firmware (>= 6.0)
