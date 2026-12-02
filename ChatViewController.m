@@ -2,6 +2,7 @@
 #import <QuartzCore/QuartzCore.h>
 #import "APIClient.h"
 #import "SettingsViewController.h"
+#import "ModelListViewController.h"
 
 static NSString *const kHistoryKey = @"history";
 static NSString *const kProviderKey = @"provider";
@@ -11,7 +12,9 @@ static NSString *const kProviderKey = @"provider";
 @property (strong, nonatomic) UIView *inputBar;
 @property (strong, nonatomic) UITextField *field;
 @property (strong, nonatomic) UIButton *sendButton;
-@property (strong, nonatomic) UISegmentedControl *seg;
+@property (strong, nonatomic) UIButton *modelButton;
+@property (assign, nonatomic) NSInteger providerIndex;
+@property (strong, nonatomic) NSArray *providerNames;
 @property (strong, nonatomic) NSMutableArray *messages;
 @property (strong, nonatomic) NSArray *providers;
 @property (assign, nonatomic) BOOL busy;
@@ -24,18 +27,25 @@ static NSString *const kProviderKey = @"provider";
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.view.backgroundColor = [UIColor colorWithWhite:0.9 alpha:1];
-    self.providers = @[@"claude", @"nemotron", @"gemini"];
+    self.providers = @[@"claude", @"nemotron", @"gemini", @"openrouter"];
 
     NSArray *saved = [[NSUserDefaults standardUserDefaults] arrayForKey:kHistoryKey];
     self.messages = saved ? [saved mutableCopy] : [NSMutableArray array];
 
-    // Выбор модели в шапке
-    self.seg = [[UISegmentedControl alloc] initWithItems:@[@"Claude", @"Nemotron", @"Gemini"]];
-    self.seg.segmentedControlStyle = UISegmentedControlStyleBar;
-    self.seg.frame = CGRectMake(0, 0, 210, 30);
-    self.seg.selectedSegmentIndex = [[NSUserDefaults standardUserDefaults] integerForKey:kProviderKey];
-    [self.seg addTarget:self action:@selector(providerChanged) forControlEvents:UIControlEventValueChanged];
-    self.navigationItem.titleView = self.seg;
+    // Выбор модели: одна кнопка, по нажатию выезжает список
+    self.providerNames = @[@"Claude", @"Nemotron", @"Gemini", @"OpenRouter"];
+    NSInteger savedProvider = [[NSUserDefaults standardUserDefaults] integerForKey:kProviderKey];
+    self.providerIndex = (savedProvider >= 0 && savedProvider < (NSInteger)self.providerNames.count) ? savedProvider : 0;
+
+    self.modelButton = [UIButton buttonWithType:UIButtonTypeCustom];
+    self.modelButton.frame = CGRectMake(0, 0, 140, 32);
+    self.modelButton.titleLabel.font = [UIFont boldSystemFontOfSize:16];
+    self.modelButton.backgroundColor = [UIColor colorWithWhite:1 alpha:0.18];
+    self.modelButton.layer.cornerRadius = 6;
+    [self.modelButton setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    [self.modelButton addTarget:self action:@selector(showModelPicker) forControlEvents:UIControlEventTouchUpInside];
+    [self updateModelTitle];
+    self.navigationItem.titleView = self.modelButton;
 
     self.navigationItem.leftBarButtonItem =
         [[UIBarButtonItem alloc] initWithTitle:@"Сброс" style:UIBarButtonItemStyleBordered target:self action:@selector(clearChat)];
@@ -50,6 +60,9 @@ static NSString *const kProviderKey = @"provider";
     self.table.delegate = self;
     self.table.separatorStyle = UITableViewCellSeparatorStyleNone;
     self.table.backgroundColor = [UIColor colorWithWhite:0.9 alpha:1];
+    UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(hideKeyboard)];
+    tap.cancelsTouchesInView = NO;
+    [self.table addGestureRecognizer:tap];
     [self.view addSubview:self.table];
 
     self.inputBar = [[UIView alloc] initWithFrame:CGRectMake(0, b.size.height - 44, b.size.width, 44)];
@@ -76,6 +89,16 @@ static NSString *const kProviderKey = @"provider";
                                                  name:UIKeyboardWillShowNotification object:nil];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(keyboardWillChange:)
                                                  name:UIKeyboardWillHideNotification object:nil];
+}
+
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    // после выбора модели в списке OpenRouter провайдер мог измениться
+    NSInteger i = [[NSUserDefaults standardUserDefaults] integerForKey:kProviderKey];
+    if (i >= 0 && i < (NSInteger)self.providerNames.count) {
+        self.providerIndex = i;
+        [self updateModelTitle];
+    }
 }
 
 - (void)viewDidAppear:(BOOL)animated {
@@ -177,8 +200,47 @@ static NSString *const kProviderKey = @"provider";
     return NO;
 }
 
-- (void)providerChanged {
-    [[NSUserDefaults standardUserDefaults] setInteger:self.seg.selectedSegmentIndex forKey:kProviderKey];
+- (void)hideKeyboard {
+    [self.field resignFirstResponder];
+}
+
+- (void)scrollViewWillBeginDragging:(UIScrollView *)sv {
+    [self.field resignFirstResponder];
+}
+
+- (void)updateModelTitle {
+    NSString *name = [self.providerNames objectAtIndex:self.providerIndex];
+    [self.modelButton setTitle:[name stringByAppendingString:@" ▼"] forState:UIControlStateNormal];
+}
+
+- (void)showModelPicker {
+    [self.field resignFirstResponder];
+    NSString *cur = [self.providerNames objectAtIndex:self.providerIndex];
+    if ([[self.providers objectAtIndex:self.providerIndex] isEqualToString:@"openrouter"]) {
+        NSString *mid = [[NSUserDefaults standardUserDefaults] stringForKey:@"openrouterModel"];
+        if (mid.length == 0) mid = @"meta-llama/llama-3.3-70b-instruct:free";
+        cur = [cur stringByAppendingFormat:@"\n%@", mid];
+    }
+    NSString *title = [NSString stringWithFormat:@"Сейчас: %@", cur];
+    UIActionSheet *sheet = [[UIActionSheet alloc] initWithTitle:title delegate:self
+                                              cancelButtonTitle:nil destructiveButtonTitle:nil
+                                              otherButtonTitles:nil];
+    for (NSString *n in self.providerNames) [sheet addButtonWithTitle:n];
+    sheet.cancelButtonIndex = [sheet addButtonWithTitle:@"Отмена"];
+    [sheet showInView:self.view];
+}
+
+- (void)actionSheet:(UIActionSheet *)sheet clickedButtonAtIndex:(NSInteger)i {
+    if (i == sheet.cancelButtonIndex || i < 0 || i >= (NSInteger)self.providerNames.count) return;
+    self.providerIndex = i;
+    [[NSUserDefaults standardUserDefaults] setInteger:i forKey:kProviderKey];
+    [self updateModelTitle];
+    if ([[self.providers objectAtIndex:i] isEqualToString:@"openrouter"]) {
+        // OpenRouter: открыть список моделей (Free / Paid)
+        self.navigationItem.backBarButtonItem =
+            [[UIBarButtonItem alloc] initWithTitle:@"Чат" style:UIBarButtonItemStyleBordered target:nil action:nil];
+        [self.navigationController pushViewController:[[ModelListViewController alloc] init] animated:YES];
+    }
 }
 
 - (void)clearChat {
@@ -218,7 +280,7 @@ static NSString *const kProviderKey = @"provider";
     [self.table reloadData];
     [self scrollToBottom:YES];
 
-    NSString *provider = [self.providers objectAtIndex:self.seg.selectedSegmentIndex];
+    NSString *provider = [self.providers objectAtIndex:self.providerIndex];
     [APIClient askProvider:provider messages:history completion:^(NSString *reply, NSString *errText) {
         self.busy = NO;
         [self.messages removeLastObject]; // убрать "…"

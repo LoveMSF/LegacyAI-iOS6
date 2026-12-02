@@ -16,10 +16,26 @@ static NSString *NoSlash(NSString *u) {
     return u;
 }
 
+// Приводит адрес в порядок: убирает пробелы, при двух адресах подряд берёт последний,
+// без схемы дописывает defaultScheme
+static NSString *CleanURL(NSString *u, NSString *defaultScheme) {
+    u = [u stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (u.length == 0) return @"";
+    NSRange r1 = [u rangeOfString:@"https://" options:NSBackwardsSearch | NSCaseInsensitiveSearch];
+    NSRange r2 = [u rangeOfString:@"http://" options:NSBackwardsSearch | NSCaseInsensitiveSearch];
+    NSInteger l1 = r1.location == NSNotFound ? -1 : (NSInteger)r1.location;
+    NSInteger l2 = r2.location == NSNotFound ? -1 : (NSInteger)r2.location;
+    NSInteger loc = l1 > l2 ? l1 : l2;
+    if (loc > 0) return [u substringFromIndex:loc];
+    if (loc < 0) return [defaultScheme stringByAppendingString:u];
+    return u;
+}
+
 #pragma mark - HTTP
 
 @interface HTTPJob : NSObject
-@property (copy, nonatomic) void (^done)(NSData *data, NSInteger status, NSError *error);
+@property (copy, nonatomic) void (^done)(NSData *data, NSInteger status, NSString *info, NSError *error);
+@property (copy, nonatomic) NSString *info;
 @property (strong, nonatomic) NSMutableData *buf;
 @property (strong, nonatomic) NSURLConnection *conn;
 @property (assign, nonatomic) NSInteger status;
@@ -31,6 +47,10 @@ static NSString *NoSlash(NSString *u) {
 - (void)connection:(NSURLConnection *)c didReceiveResponse:(NSURLResponse *)r {
     self.status = [r isKindOfClass:[NSHTTPURLResponse class]] ? [(NSHTTPURLResponse *)r statusCode] : 0;
     self.buf = [NSMutableData data];
+    NSDictionary *hf = [r isKindOfClass:[NSHTTPURLResponse class]] ? [(NSHTTPURLResponse *)r allHeaderFields] : nil;
+    NSString *ct = [hf objectForKey:@"Content-Type"];
+    NSString *ce = [hf objectForKey:@"Content-Encoding"];
+    self.info = [NSString stringWithFormat:@"type=%@, enc=%@", ct ? ct : @"-", ce ? ce : @"-"];
 }
 
 - (void)connection:(NSURLConnection *)c didReceiveData:(NSData *)d {
@@ -39,12 +59,12 @@ static NSString *NoSlash(NSString *u) {
 
 - (void)connectionDidFinishLoading:(NSURLConnection *)c {
     self.conn = nil;
-    self.done(self.buf, self.status, nil);
+    self.done(self.buf, self.status, self.info, nil);
 }
 
 - (void)connection:(NSURLConnection *)c didFailWithError:(NSError *)e {
     self.conn = nil;
-    self.done(nil, 0, e);
+    self.done(nil, 0, nil, e);
 }
 
 - (BOOL)connection:(NSURLConnection *)c canAuthenticateAgainstProtectionSpace:(NSURLProtectionSpace *)ps {
@@ -65,13 +85,17 @@ static NSString *NoSlash(NSString *u) {
 static void PostJSON(NSString *urlStr, NSDictionary *headers, NSDictionary *payload,
                      void (^completion)(NSDictionary *json, NSString *error)) {
     NSURL *url = [NSURL URLWithString:urlStr];
-    if (!url) { completion(nil, @"Неверный адрес"); return; }
+    if (!url || !([url.scheme isEqualToString:@"http"] || [url.scheme isEqualToString:@"https"])) {
+        completion(nil, [NSString stringWithFormat:@"Неверный адрес: %@", urlStr]);
+        return;
+    }
 
     NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:url];
     req.HTTPMethod = @"POST";
     req.HTTPBody = [NSJSONSerialization dataWithJSONObject:payload options:0 error:nil];
     req.timeoutInterval = 300;
     [req setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
+    [req setValue:@"identity" forHTTPHeaderField:@"Accept-Encoding"];
     for (NSString *k in headers) {
         [req setValue:[headers objectForKey:k] forHTTPHeaderField:k];
     }
@@ -79,7 +103,7 @@ static void PostJSON(NSString *urlStr, NSDictionary *headers, NSDictionary *payl
     HTTPJob *job = [[HTTPJob alloc] init];
     // по умолчанию сертификаты не проверяются (у iOS 6 старые корневые сертификаты)
     job.insecure = ![[NSUserDefaults standardUserDefaults] boolForKey:@"strictTLS"];
-    job.done = ^(NSData *d, NSInteger status, NSError *err) {
+    job.done = ^(NSData *d, NSInteger status, NSString *info, NSError *err) {
         if (err) { completion(nil, [err localizedDescription]); return; }
         if (status < 200 || status >= 300) {
             NSString *text = d ? [[NSString alloc] initWithData:d encoding:NSUTF8StringEncoding] : @"";
@@ -90,10 +114,78 @@ static void PostJSON(NSString *urlStr, NSDictionary *headers, NSDictionary *payl
         }
         id j = d.length ? [NSJSONSerialization JSONObjectWithData:d options:0 error:nil] : nil;
         if (![j isKindOfClass:[NSDictionary class]]) {
-            completion(nil, @"Ответ не в формате JSON");
+            NSString *raw = d ? [[NSString alloc] initWithData:d encoding:NSUTF8StringEncoding] : @"";
+            if (!raw) {
+                NSMutableString *hex = [NSMutableString string];
+                const unsigned char *bytes = d.bytes;
+                for (NSUInteger i = 0; i < MIN(d.length, 12); i++) [hex appendFormat:@"%02x ", bytes[i]];
+                completion(nil, [NSString stringWithFormat:@"Не JSON (HTTP %ld, %@, %lu байт). Начало: %@",
+                                 (long)status, info, (unsigned long)d.length, hex]);
+                return;
+            }
+            if (raw.length > 250) raw = [raw substringToIndex:250];
+            completion(nil, [NSString stringWithFormat:@"Не JSON (HTTP %ld, %@): %@", (long)status, info, raw]);
             return;
         }
         completion(j, nil);
+    };
+    job.conn = [[NSURLConnection alloc] initWithRequest:req delegate:job startImmediately:YES];
+}
+
+static double NumVal(id v) {
+    if ([v isKindOfClass:[NSString class]] || [v isKindOfClass:[NSNumber class]]) return [v doubleValue];
+    return -1;
+}
+
+static void FetchModelsPage(NSString *urlStr, NSMutableArray *acc, int depth,
+                            void (^completion)(NSArray *models, NSString *error)) {
+    NSURL *url = [NSURL URLWithString:urlStr];
+    if (!url) { completion(nil, @"Неверный адрес списка моделей"); return; }
+
+    NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:url];
+    req.timeoutInterval = 60;
+
+    HTTPJob *job = [[HTTPJob alloc] init];
+    job.insecure = ![[NSUserDefaults standardUserDefaults] boolForKey:@"strictTLS"];
+    job.done = ^(NSData *d, NSInteger status, NSString *info, NSError *err) {
+        if (err) { completion(nil, [err localizedDescription]); return; }
+        if (status < 200 || status >= 300) {
+            completion(nil, [NSString stringWithFormat:@"HTTP %ld", (long)status]);
+            return;
+        }
+        id j = d.length ? [NSJSONSerialization JSONObjectWithData:d options:0 error:nil] : nil;
+        id data = [j isKindOfClass:[NSDictionary class]] ? [j objectForKey:@"data"] : nil;
+        if (![data isKindOfClass:[NSArray class]]) {
+            completion(nil, @"Не удалось разобрать список моделей");
+            return;
+        }
+        for (id m in data) {
+            if (![m isKindOfClass:[NSDictionary class]]) continue;
+            NSString *mid = [m objectForKey:@"id"];
+            if (![mid isKindOfClass:[NSString class]] || mid.length == 0) continue;
+            NSString *name = [m objectForKey:@"name"];
+            if (![name isKindOfClass:[NSString class]] || name.length == 0) name = mid;
+            id pricing = [m objectForKey:@"pricing"];
+            double pin = -1, pout = -1;
+            if ([pricing isKindOfClass:[NSDictionary class]]) {
+                pin = NumVal([pricing objectForKey:@"prompt"]);
+                pout = NumVal([pricing objectForKey:@"completion"]);
+            }
+            // бесплатные: цена 0 и там и там, либо суффикс :free; цена -1 (роутеры) считается платной
+            BOOL free = (pin == 0 && pout == 0) || [mid hasSuffix:@":free"];
+            [acc addObject:@{@"id": mid, @"name": name, @"free": @(free), @"pin": @(pin), @"pout": @(pout)}];
+        }
+        id links = [j objectForKey:@"links"];
+        id next = [links isKindOfClass:[NSDictionary class]] ? [links objectForKey:@"next"] : nil;
+        if ([next isKindOfClass:[NSString class]] && [next length] > 0 && depth < 10) {
+            NSString *nu = [next hasPrefix:@"http"] ? next : [@"https://openrouter.ai" stringByAppendingString:next];
+            FetchModelsPage(nu, acc, depth + 1, completion);
+            return;
+        }
+        NSArray *sorted = [acc sortedArrayUsingComparator:^NSComparisonResult(id a, id b) {
+            return [[a objectForKey:@"name"] caseInsensitiveCompare:[b objectForKey:@"name"]];
+        }];
+        completion(sorted, nil);
     };
     job.conn = [[NSURLConnection alloc] initWithRequest:req delegate:job startImmediately:YES];
 }
@@ -102,9 +194,13 @@ static void PostJSON(NSString *urlStr, NSDictionary *headers, NSDictionary *payl
 
 @implementation APIClient
 
++ (void)fetchOpenRouterModels:(void (^)(NSArray *models, NSString *error))completion {
+    FetchModelsPage(@"https://openrouter.ai/api/v1/models", [NSMutableArray array], 0, completion);
+}
+
 + (BOOL)isConfigured {
     return Pref(@"serverURL").length || Pref(@"claudeKey").length ||
-           Pref(@"nvidiaKey").length || Pref(@"googleKey").length;
+           Pref(@"nvidiaKey").length || Pref(@"googleKey").length || Pref(@"openrouterKey").length;
 }
 
 + (void)askProvider:(NSString *)provider
@@ -112,7 +208,7 @@ static void PostJSON(NSString *urlStr, NSDictionary *headers, NSDictionary *payl
          completion:(void (^)(NSString *reply, NSString *error))completion {
 
     // Режим через свой сервер (server.py)
-    NSString *server = NoSlash(Pref(@"serverURL"));
+    NSString *server = NoSlash(CleanURL(Pref(@"serverURL"), @"http://"));
     if (server.length) {
         NSDictionary *payload = @{@"provider": provider, @"messages": messages};
         PostJSON([server stringByAppendingString:@"/chat"], @{}, payload, ^(NSDictionary *j, NSString *err) {
@@ -131,7 +227,7 @@ static void PostJSON(NSString *urlStr, NSDictionary *headers, NSDictionary *payl
     if ([provider isEqualToString:@"claude"]) {
         NSString *key = Pref(@"claudeKey");
         if (!key.length) { completion(nil, @"Не задан ключ Claude (Настройки)"); return; }
-        NSString *base = NoSlash(PrefOr(@"claudeBase", @"https://api.anthropic.com"));
+        NSString *base = NoSlash(CleanURL(PrefOr(@"claudeBase", @"https://api.anthropic.com"), @"https://"));
         NSDictionary *headers = @{@"x-api-key": key, @"anthropic-version": @"2023-06-01"};
         NSDictionary *payload = @{@"model": PrefOr(@"claudeModel", @"claude-sonnet-5-5"),
                                   @"max_tokens": @1500,
@@ -158,6 +254,26 @@ static void PostJSON(NSString *urlStr, NSDictionary *headers, NSDictionary *payl
                                   @"max_tokens": @1500,
                                   @"messages": messages};
         PostJSON(@"https://integrate.api.nvidia.com/v1/chat/completions", headers, payload, ^(NSDictionary *j, NSString *err) {
+            if (err) { completion(nil, err); return; }
+            NSString *out = nil;
+            id choices = [j objectForKey:@"choices"];
+            if ([choices isKindOfClass:[NSArray class]] && [choices count] > 0) {
+                id first = [choices objectAtIndex:0];
+                id msg = [first isKindOfClass:[NSDictionary class]] ? [first objectForKey:@"message"] : nil;
+                id c = [msg isKindOfClass:[NSDictionary class]] ? [msg objectForKey:@"content"] : nil;
+                if ([c isKindOfClass:[NSString class]]) out = c;
+            }
+            completion(out.length ? out : nil, out.length ? nil : @"Пустой ответ");
+        });
+
+    } else if ([provider isEqualToString:@"openrouter"]) {
+        NSString *key = Pref(@"openrouterKey");
+        if (!key.length) { completion(nil, @"Не задан ключ OpenRouter (Настройки)"); return; }
+        NSDictionary *headers = @{@"Authorization": [@"Bearer " stringByAppendingString:key]};
+        NSDictionary *payload = @{@"model": PrefOr(@"openrouterModel", @"meta-llama/llama-3.3-70b-instruct:free"),
+                                  @"max_tokens": @1500,
+                                  @"messages": messages};
+        PostJSON(@"https://openrouter.ai/api/v1/chat/completions", headers, payload, ^(NSDictionary *j, NSString *err) {
             if (err) { completion(nil, err); return; }
             NSString *out = nil;
             id choices = [j objectForKey:@"choices"];

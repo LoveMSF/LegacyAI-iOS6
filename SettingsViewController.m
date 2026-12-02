@@ -21,6 +21,9 @@
             @{@"key": @"claudeKey", @"title": @"Claude", @"ph": @"ключ Anthropic или прокси"},
             @{@"key": @"nvidiaKey", @"title": @"Nemotron", @"ph": @"ключ NVIDIA"},
             @{@"key": @"googleKey", @"title": @"Gemini", @"ph": @"ключ Google"}]},
+        @{@"title": @"OpenRouter", @"rows": @[
+            @{@"key": @"openrouterKey", @"title": @"Ключ", @"ph": @"ключ OpenRouter (sk-or-...)"},
+            @{@"key": @"openrouterModel", @"title": @"Модель", @"ph": @"meta-llama/llama-3.3-70b-instruct:free"}]},
         @{@"title": @"Адреса", @"rows": @[
             @{@"key": @"claudeBase", @"title": @"Claude URL", @"ph": @"https://api.anthropic.com"},
             @{@"key": @"serverURL", @"title": @"Сервер", @"ph": @"пусто = напрямую"}]},
@@ -80,7 +83,13 @@
     if (s == (NSInteger)self.sections.count) {
         return @"Выключено: сертификаты сервера не проверяются. Это нужно для iOS 6, но менее безопасно.";
     }
-    if (s == 1) return @"Если указан адрес сервера, все запросы идут через него. Чтобы работать напрямую, оставь поле «Сервер» пустым.";
+    NSString *t = [[self.sections objectAtIndex:s] objectForKey:@"title"];
+    if ([t isEqualToString:@"OpenRouter"]) {
+        return @"Модели с суффиксом :free бесплатны. Нужен бесплатный ключ с openrouter.ai, карта не требуется.";
+    }
+    if ([t isEqualToString:@"Адреса"]) {
+        return @"Если указан адрес сервера, все запросы идут через него. Чтобы работать напрямую, оставь поле «Сервер» пустым.";
+    }
     return nil;
 }
 
