@@ -32,7 +32,7 @@ static NSString *const kProviderKey = @"provider";
     NSArray *saved = [[NSUserDefaults standardUserDefaults] arrayForKey:kHistoryKey];
     self.messages = saved ? [saved mutableCopy] : [NSMutableArray array];
 
-    // Выбор модели: одна кнопка, по нажатию выезжает список
+    
     self.providerNames = @[@"Claude", @"Nemotron", @"Gemini", @"OpenRouter"];
     NSInteger savedProvider = [[NSUserDefaults standardUserDefaults] integerForKey:kProviderKey];
     self.providerIndex = (savedProvider >= 0 && savedProvider < (NSInteger)self.providerNames.count) ? savedProvider : 0;
@@ -93,7 +93,7 @@ static NSString *const kProviderKey = @"provider";
 
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
-    // после выбора модели в списке OpenRouter провайдер мог измениться
+    
     NSInteger i = [[NSUserDefaults standardUserDefaults] integerForKey:kProviderKey];
     if (i >= 0 && i < (NSInteger)self.providerNames.count) {
         self.providerIndex = i;
@@ -236,7 +236,7 @@ static NSString *const kProviderKey = @"provider";
     [[NSUserDefaults standardUserDefaults] setInteger:i forKey:kProviderKey];
     [self updateModelTitle];
     if ([[self.providers objectAtIndex:i] isEqualToString:@"openrouter"]) {
-        // OpenRouter: открыть список моделей (Free / Paid)
+        
         self.navigationItem.backBarButtonItem =
             [[UIBarButtonItem alloc] initWithTitle:@"Чат" style:UIBarButtonItemStyleBordered target:nil action:nil];
         [self.navigationController pushViewController:[[ModelListViewController alloc] init] animated:YES];
@@ -283,12 +283,12 @@ static NSString *const kProviderKey = @"provider";
     NSString *provider = [self.providers objectAtIndex:self.providerIndex];
     [APIClient askProvider:provider messages:history completion:^(NSString *reply, NSString *errText) {
         self.busy = NO;
-        [self.messages removeLastObject]; // убрать "…"
+        [self.messages removeLastObject]; 
         if (reply) {
             [self.messages addObject:@{@"role": @"assistant", @"content": reply}];
             [self saveHistory];
         } else {
-            [self.messages removeLastObject]; // убрать и сообщение пользователя
+            [self.messages removeLastObject]; 
             self.field.text = text;
             [self showError:errText];
         }

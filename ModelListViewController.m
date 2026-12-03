@@ -147,7 +147,7 @@ static NSString *const kORDefaultModel = @"meta-llama/llama-3.3-70b-instruct:fre
     NSDictionary *m = [self.shown objectAtIndex:ip.row];
     NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
     [d setObject:[m objectForKey:@"id"] forKey:@"openrouterModel"];
-    [d setInteger:3 forKey:@"provider"];   // 3 = OpenRouter
+    [d setInteger:3 forKey:@"provider"];   
     [d synchronize];
     [self.navigationController popViewControllerAnimated:YES];
 }

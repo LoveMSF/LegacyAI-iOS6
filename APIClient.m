@@ -16,13 +16,13 @@ static NSString *NoSlash(NSString *u) {
     return u;
 }
 
-// Приводит адрес в порядок: убирает пробелы, при двух адресах подряд берёт последний,
-// без схемы дописывает defaultScheme
+
+
 static NSString *CleanURL(NSString *u, NSString *defaultScheme) {
     u = [u stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
     if (u.length == 0) return @"";
-    NSRange r1 = [u rangeOfString:@"https://" options:NSBackwardsSearch | NSCaseInsensitiveSearch];
-    NSRange r2 = [u rangeOfString:@"http://" options:NSBackwardsSearch | NSCaseInsensitiveSearch];
+    NSRange r1 = [u rangeOfString:@"https://
+    NSRange r2 = [u rangeOfString:@"http://
     NSInteger l1 = r1.location == NSNotFound ? -1 : (NSInteger)r1.location;
     NSInteger l2 = r2.location == NSNotFound ? -1 : (NSInteger)r2.location;
     NSInteger loc = l1 > l2 ? l1 : l2;
@@ -101,7 +101,7 @@ static void PostJSON(NSString *urlStr, NSDictionary *headers, NSDictionary *payl
     }
 
     HTTPJob *job = [[HTTPJob alloc] init];
-    // по умолчанию сертификаты не проверяются (у iOS 6 старые корневые сертификаты)
+    
     job.insecure = ![[NSUserDefaults standardUserDefaults] boolForKey:@"strictTLS"];
     job.done = ^(NSData *d, NSInteger status, NSString *info, NSError *err) {
         if (err) { completion(nil, [err localizedDescription]); return; }
@@ -171,14 +171,14 @@ static void FetchModelsPage(NSString *urlStr, NSMutableArray *acc, int depth,
                 pin = NumVal([pricing objectForKey:@"prompt"]);
                 pout = NumVal([pricing objectForKey:@"completion"]);
             }
-            // бесплатные: цена 0 и там и там, либо суффикс :free; цена -1 (роутеры) считается платной
+            
             BOOL free = (pin == 0 && pout == 0) || [mid hasSuffix:@":free"];
             [acc addObject:@{@"id": mid, @"name": name, @"free": @(free), @"pin": @(pin), @"pout": @(pout)}];
         }
         id links = [j objectForKey:@"links"];
         id next = [links isKindOfClass:[NSDictionary class]] ? [links objectForKey:@"next"] : nil;
         if ([next isKindOfClass:[NSString class]] && [next length] > 0 && depth < 10) {
-            NSString *nu = [next hasPrefix:@"http"] ? next : [@"https://openrouter.ai" stringByAppendingString:next];
+            NSString *nu = [next hasPrefix:@"http"] ? next : [@"https://
             FetchModelsPage(nu, acc, depth + 1, completion);
             return;
         }
@@ -195,7 +195,7 @@ static void FetchModelsPage(NSString *urlStr, NSMutableArray *acc, int depth,
 @implementation APIClient
 
 + (void)fetchOpenRouterModels:(void (^)(NSArray *models, NSString *error))completion {
-    FetchModelsPage(@"https://openrouter.ai/api/v1/models", [NSMutableArray array], 0, completion);
+    FetchModelsPage(@"https://
 }
 
 + (BOOL)isConfigured {
@@ -207,8 +207,8 @@ static void FetchModelsPage(NSString *urlStr, NSMutableArray *acc, int depth,
            messages:(NSArray *)messages
          completion:(void (^)(NSString *reply, NSString *error))completion {
 
-    // Режим через свой сервер (server.py)
-    NSString *server = NoSlash(CleanURL(Pref(@"serverURL"), @"http://"));
+    
+    NSString *server = NoSlash(CleanURL(Pref(@"serverURL"), @"http://
     if (server.length) {
         NSDictionary *payload = @{@"provider": provider, @"messages": messages};
         PostJSON([server stringByAppendingString:@"/chat"], @{}, payload, ^(NSDictionary *j, NSString *err) {
@@ -223,11 +223,11 @@ static void FetchModelsPage(NSString *urlStr, NSMutableArray *acc, int depth,
         return;
     }
 
-    // Прямой режим
+    
     if ([provider isEqualToString:@"claude"]) {
         NSString *key = Pref(@"claudeKey");
         if (!key.length) { completion(nil, @"Не задан ключ Claude (Настройки)"); return; }
-        NSString *base = NoSlash(CleanURL(PrefOr(@"claudeBase", @"https://api.anthropic.com"), @"https://"));
+        NSString *base = NoSlash(CleanURL(PrefOr(@"claudeBase", @"https://
         NSDictionary *headers = @{@"x-api-key": key, @"anthropic-version": @"2023-06-01"};
         NSDictionary *payload = @{@"model": PrefOr(@"claudeModel", @"claude-sonnet-5-5"),
                                   @"max_tokens": @1500,
@@ -253,7 +253,7 @@ static void FetchModelsPage(NSString *urlStr, NSMutableArray *acc, int depth,
         NSDictionary *payload = @{@"model": PrefOr(@"nvidiaModel", @"nvidia/llama-3.3-nemotron-super-49b-v1"),
                                   @"max_tokens": @1500,
                                   @"messages": messages};
-        PostJSON(@"https://integrate.api.nvidia.com/v1/chat/completions", headers, payload, ^(NSDictionary *j, NSString *err) {
+        PostJSON(@"https://
             if (err) { completion(nil, err); return; }
             NSString *out = nil;
             id choices = [j objectForKey:@"choices"];
@@ -273,7 +273,7 @@ static void FetchModelsPage(NSString *urlStr, NSMutableArray *acc, int depth,
         NSDictionary *payload = @{@"model": PrefOr(@"openrouterModel", @"meta-llama/llama-3.3-70b-instruct:free"),
                                   @"max_tokens": @1500,
                                   @"messages": messages};
-        PostJSON(@"https://openrouter.ai/api/v1/chat/completions", headers, payload, ^(NSDictionary *j, NSString *err) {
+        PostJSON(@"https://
             if (err) { completion(nil, err); return; }
             NSString *out = nil;
             id choices = [j objectForKey:@"choices"];
@@ -296,7 +296,7 @@ static void FetchModelsPage(NSString *urlStr, NSMutableArray *acc, int depth,
                                   @"parts": @[@{@"text": [m objectForKey:@"content"]}]}];
         }
         NSString *url = [NSString stringWithFormat:
-            @"https://generativelanguage.googleapis.com/v1beta/models/%@:generateContent",
+            @"https://
             PrefOr(@"googleModel", @"gemini-2.5-flash")];
         PostJSON(url, @{@"x-goog-api-key": key}, @{@"contents": contents}, ^(NSDictionary *j, NSString *err) {
             if (err) { completion(nil, err); return; }

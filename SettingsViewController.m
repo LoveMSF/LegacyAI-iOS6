@@ -25,7 +25,7 @@
             @{@"key": @"openrouterKey", @"title": @"Ключ", @"ph": @"ключ OpenRouter (sk-or-...)"},
             @{@"key": @"openrouterModel", @"title": @"Модель", @"ph": @"meta-llama/llama-3.3-70b-instruct:free"}]},
         @{@"title": @"Адреса", @"rows": @[
-            @{@"key": @"claudeBase", @"title": @"Claude URL", @"ph": @"https://api.anthropic.com"},
+            @{@"key": @"claudeBase", @"title": @"Claude URL", @"ph": @"https://
             @{@"key": @"serverURL", @"title": @"Сервер", @"ph": @"пусто = напрямую"}]},
         @{@"title": @"Модели", @"rows": @[
             @{@"key": @"claudeModel", @"title": @"Claude", @"ph": @"claude-sonnet-5-5"},
